@@ -7,14 +7,20 @@ Se ejecuta con: python tests.py
 import hashlib
 import io
 import json
+import logging
 import sys
 import tempfile
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
+import accounts
+import applog
 import catalog
 import desktop
 import plugins
+import prerequisites
 import state
 import system
 import updater
@@ -601,6 +607,261 @@ def test_stale_usage():
     assert usage.account_view(acc, NOW)["warning"] == ""
     acc["usageFetchedAt"] = iso(NOW - timedelta(minutes=75))
     assert "hace 1 h 15 min" in usage.account_view(acc, NOW)["warning"]
+
+
+# ── actualizaciones, comandos, registro, requisitos y cuentas ──
+
+class _Resp(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+def test_fetch_newer_release():
+    def answer(tag):
+        return lambda url, timeout: _Resp(json.dumps({"tag_name": tag, "assets": []}).encode())
+    with mock.patch.object(updater, "VERSION", "1.9.0"):
+        with mock.patch.object(updater, "github_request", answer("v1.10.0")):
+            assert updater.fetch_newer_release()["tag_name"] == "v1.10.0"
+        for tag in ("v1.9.0", "v1.2.3", ""):
+            with mock.patch.object(updater, "github_request", answer(tag)):
+                assert updater.fetch_newer_release() is None, tag
+
+
+def test_can_self_update():
+    release = {"assets": [{"name": "claudeusage.EXE", "digest": "sha256:ab"}]}
+    assert updater.exe_asset(release)["digest"] == "sha256:ab"  # el nombre da igual en mayúsculas
+    assert not updater.can_self_update(release)  # desde el código fuente nunca
+    with mock.patch.object(sys, "frozen", True, create=True):
+        assert updater.can_self_update(release)
+        assert not updater.can_self_update({"assets": [{"name": "ClaudeUsage.exe"}]})
+        assert not updater.can_self_update({})
+
+
+def test_install_update(tmp):
+    current, new = tmp / "ClaudeUsage.exe", tmp / "ClaudeUsage.new.exe"
+    current.write_bytes(b"viejo")
+    new.write_bytes(b"nuevo")
+    (tmp / "ClaudeUsage.old.exe").write_bytes(b"de antes")
+    with mock.patch.object(sys, "executable", str(current)):
+        assert updater.install_update(new) == current
+        assert current.read_bytes() == b"nuevo"
+        assert (tmp / "ClaudeUsage.old.exe").read_bytes() == b"viejo"
+        # si el nuevo no se puede poner, el de antes vuelve a su sitio
+        try:
+            updater.install_update(tmp / "no-existe.exe")
+            raise AssertionError("instaló un archivo que no existe")
+        except OSError:
+            pass
+        assert current.read_bytes() == b"nuevo"
+
+
+def test_remove_update_leftovers(tmp):
+    current = tmp / "ClaudeUsage.exe"
+    for name in ("ClaudeUsage.exe", "ClaudeUsage.old.exe", "ClaudeUsage.new.exe"):
+        (tmp / name).write_bytes(b"x")
+    with mock.patch.object(sys, "executable", str(current)), \
+            mock.patch.object(updater, "sync_installed_version") as sync, \
+            mock.patch.object(updater.subprocess, "Popen") as popen:
+        updater.remove_update_leftovers()  # desde el código fuente no toca nada
+        assert (tmp / "ClaudeUsage.old.exe").exists() and not popen.called
+        with mock.patch.object(sys, "frozen", True, create=True):
+            updater.remove_update_leftovers()
+        assert sync.call_count == 2
+        assert sorted(p.name for p in tmp.iterdir()) == ["ClaudeUsage.exe"]
+        assert str(popen.call_args[0][0][0]).endswith("ie4uinit.exe")  # refresca el icono
+        popen.reset_mock()
+        with mock.patch.object(sys, "frozen", True, create=True):
+            updater.remove_update_leftovers()
+        assert not popen.called  # sin actualización reciente, el icono no se toca
+
+
+def test_restart(tmp):
+    with mock.patch.object(updater.subprocess, "Popen") as popen:
+        updater.restart(tmp / "ClaudeUsage.exe")
+    args, kwargs = popen.call_args
+    assert args[0] == [str(tmp / "ClaudeUsage.exe")]
+    assert kwargs["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
+
+
+def test_run_command():
+    py, lines = sys.executable, []
+    assert system.run([py, "-c", "print('hola')"], lines.append) == "hola\n"
+    assert lines == [f"> {py} -c print('hola')", "  hola"]
+    out = system.run([py, "-c", "import sys; print(sys.stdin.read().upper())"], answer="sí\n")
+    assert out.strip() == "SÍ"  # lo que se le contesta llega en UTF-8
+    assert system.run([py, "-c", "raise SystemExit(3)"], ok_codes=(0, 3)) == ""
+    lines.clear()
+    system.run([py, "-c", "[print(i) for i in range(30)]"], lines.append)
+    assert lines[1:] == [f"  {i}" for i in range(18, 30)]  # solo las últimas 12 líneas
+
+
+def test_run_command_errors():
+    py = sys.executable
+
+    def fails(args, expected, **kw):
+        try:
+            system.run(args, **kw)
+        except system.StepError as e:
+            assert expected in str(e), (str(e), expected)
+            return
+        raise AssertionError(f"no falló: {args}")
+    fails([py, "-c", "import sys; print('paso 1'); sys.exit('sin permiso')"], "sin permiso")
+    fails([py, "-c", "raise SystemExit(4)"], "falló (código 4)")
+    fails(["programa-que-no-existe-xyz"], "no encuentro programa-que-no-existe-xyz")
+    fails([py, "-c", "import time; time.sleep(5)"], "tardó demasiado", timeout=0.5)
+    assert system.find("programa-que-no-existe-xyz") is None
+    assert system.find(Path(py).stem)
+
+
+def test_applog(tmp):
+    log_dir = tmp / "logs"
+    saved = applog.log.handlers[:], sys.excepthook, threading.excepthook
+    applog.log.handlers.clear()
+    try:
+        with mock.patch.object(applog, "LOG_DIR", log_dir), \
+                mock.patch.object(applog, "LOG_FILE", log_dir / "claude-usage.log"):
+            assert applog.setup("prueba") is applog.log
+            assert len(applog.log.handlers) == 1
+            applog.setup("otra")  # una segunda llamada no duplica el registro
+            assert len(applog.log.handlers) == 1
+            try:
+                raise ValueError("fallo de prueba")
+            except ValueError:
+                sys.excepthook(*sys.exc_info())
+            applog.log.handlers[0].flush()
+            text = (log_dir / "claude-usage.log").read_text(encoding="utf-8")
+            assert "CRITICAL [prueba:MainThread] error sin recoger" in text
+            assert "ValueError: fallo de prueba" in text
+            for h in applog.log.handlers:
+                h.close()
+            applog.log.handlers.clear()
+        # si no se puede crear la carpeta, la app sigue sin registro
+        blocker = tmp / "archivo"
+        blocker.write_text("")
+        with mock.patch.object(applog, "LOG_DIR", blocker / "logs"), \
+                mock.patch.object(applog, "LOG_FILE", blocker / "logs" / "x.log"):
+            applog.setup()
+            assert isinstance(applog.log.handlers[0], logging.NullHandler)
+    finally:
+        for h in applog.log.handlers:
+            h.close()
+        applog.log.handlers[:] = saved[0]
+        sys.excepthook, threading.excepthook = saved[1], saved[2]
+
+
+def test_requirements():
+    state_ = {"installed": False}
+    steps = []
+    install = mock.Mock(side_effect=lambda log: state_.update(installed=True))
+    reqs = {"x": ("Programa X", lambda: state_["installed"], install),
+            "manual": ("Manual", lambda: False, None),
+            "roto": ("Roto", lambda: False, lambda log: None)}
+    with mock.patch.dict(prerequisites.REQUIREMENTS, reqs), \
+            mock.patch.object(prerequisites, "refresh_path"):
+        prerequisites.ensure("x", steps.append)
+        assert steps == ["Falta Programa X: instalándolo…", "✔ Programa X listo"]
+        prerequisites.ensure("x", steps.append)
+        assert install.call_count == 1  # si ya está, no se instala otra vez
+        assert prerequisites.is_ready("x")
+        for key, expected in (("manual", "no se puede instalar automáticamente"),
+                              ("roto", "se instaló pero no aparece")):
+            try:
+                prerequisites.ensure(key, steps.append)
+                raise AssertionError(key)
+            except system.StepError as e:
+                assert expected in str(e)
+
+
+def test_node_version():
+    cases = {"v22.11.0\n": True, "v24.0.0": True, "v20.18.1": False, "": False}
+    for version, ok in cases.items():
+        with mock.patch.object(prerequisites, "find", return_value="node"), \
+                mock.patch.object(prerequisites, "run", return_value=version):
+            assert prerequisites.node_ok() is ok, version
+    with mock.patch.object(prerequisites, "find", return_value=None):
+        assert prerequisites.node_ok() is False
+    with mock.patch.object(prerequisites, "find", return_value="node"), \
+            mock.patch.object(prerequisites, "run", side_effect=system.StepError("roto")):
+        assert prerequisites.node_ok() is False
+
+
+def test_cswap_list():
+    def listing(out):
+        return mock.patch.object(accounts, "cswap", return_value=out)
+    with listing(json.dumps({"schemaVersion": 1, "accounts": [{"number": 1}, "basura", {"number": 2}]})):
+        assert accounts.list_accounts() == [{"number": 1}, {"number": 2}]
+        assert not accounts.schema_too_new()
+    with listing(json.dumps({"schemaVersion": 2, "accounts": []})):
+        assert accounts.list_accounts() == []
+        assert accounts.schema_too_new()  # se avisa, pero se lee lo que se puede
+    for bad in ("no es json", "[]", json.dumps({"accounts": "x"})):
+        with listing(bad):
+            try:
+                accounts.list_accounts()
+                raise AssertionError(bad)
+            except system.StepError as e:
+                assert "prueba a actualizarlo" in str(e)
+    with mock.patch.object(accounts, "find", return_value=None):
+        try:
+            accounts.cswap("list")
+            raise AssertionError("sin cswap no debería ejecutarse")
+        except system.StepError as e:
+            assert "Ajustes" in str(e)
+
+
+def test_cswap_commands():
+    with mock.patch.object(accounts, "cswap", return_value="") as cs:
+        accounts.set_alias(2, "Trabajo", print)
+        accounts.set_alias(2, "", print)
+        accounts.remove_account(3, print)
+    assert [c.args for c in cs.call_args_list] == [("alias", "2", "Trabajo"), ("alias", "2", "--unset"), ("remove", "3")]
+    assert cs.call_args_list[2].kwargs["answer"] == "y\n"  # el CLI pide confirmar
+
+
+def test_switch_checks_live_account():
+    with mock.patch.object(accounts, "cswap") as cs, \
+            mock.patch.object(accounts, "live_email", return_value="otra@x"):
+        accounts.switch_account(2)  # sin email no hay nada que comprobar
+        try:
+            accounts.switch_account(2, "Ana@X")
+            raise AssertionError("no avisó de que el token es de otra cuenta")
+        except system.StepError as e:
+            assert "otra@x" in str(e)
+    assert cs.call_args_list[0].args == ("switch", "2")
+    with mock.patch.object(accounts, "cswap"), \
+            mock.patch.object(accounts, "live_email", side_effect=[None, "ana@x"]):
+        accounts.switch_account(2, "ana@x")  # sin saber cuál está viva no se bloquea
+        accounts.switch_account(2, "Ana@X")
+
+
+def test_auto_switch():
+    out = "\n".join([
+        "texto suelto",
+        json.dumps({"event": "check", "pct": 91}),
+        json.dumps({"event": "switch", "dryRun": True, "to": {"number": 9}}),
+        json.dumps({"event": "switch", "to": {"number": 2, "email": "b@x"}}),
+    ])
+    with mock.patch.object(accounts, "cswap", return_value=out) as cs:
+        assert accounts.auto_switch(90) == {"number": 2, "email": "b@x"}
+    assert cs.call_args.args == ("auto", "--once", "--json", "--threshold", "90")
+    assert cs.call_args.kwargs["ok_codes"] == (0, 2, 3)
+    with mock.patch.object(accounts, "cswap", return_value=json.dumps({"event": "noop"})):
+        assert accounts.auto_switch(90) is None
+
+
+def test_claude_login_status():
+    with mock.patch.object(accounts, "find", return_value=None):
+        assert accounts.claude_login_status() is None
+    with mock.patch.object(accounts, "find", return_value="claude"):
+        with mock.patch.object(accounts, "run", return_value='{"loggedIn": true, "email": "a@x"}'):
+            assert accounts.claude_login_status() == {"loggedIn": True, "email": "a@x"}
+        for effect in (system.StepError("x"), None):
+            with mock.patch.object(accounts, "run", side_effect=effect, return_value="no json"):
+                assert accounts.claude_login_status() == {"loggedIn": False}
+
 
 
 def main():
