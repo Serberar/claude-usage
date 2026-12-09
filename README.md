@@ -11,7 +11,7 @@ Lee las cuentas que gestionas con claude-swap (`cswap`) y para cada una enseña:
 - **Límite de 5 horas** y **límite semanal**: barras que se van llenando con el consumo (verde → amarillo → naranja → rojo).
 - Cuándo se recarga cada límite y cuánto falta.
 - En la barra semanal, una raya con lo que deberías llevar gastado para llegar justo al reinicio.
-- **Cómo se usan**, arriba: en **Automático**, Claude Code y la app de escritorio van con la misma cuenta y pasan solos a la otra cuando se agota; en **Manual**, eliges en dos desplegables la cuenta de Claude Code y la del escritorio (la misma o distintas) y nada cambia solo. Cada tarjeta marca dónde se usa esa cuenta (CODE, ESCRITORIO).
+- **Cómo se usan**, arriba: en **Automático**, Claude Code y la app de escritorio van con la misma cuenta y pasan solos a la otra cuando se agota; en **Manual**, cada cuenta tiene dos botones, Claude Code y Claude Desktop, para elegir dónde va (una puede llevar los dos) y nada cambia solo. Cada tarjeta marca dónde se usa esa cuenta (CODE, ESCRITORIO).
 - Si la sesión de Claude Code de una cuenta caduca (o va a caducar en menos de 3 días), un botón **Iniciar sesión**: sale una ventana con el enlace para copiarlo y abrirlo en una ventana privada (así no se cuela la cuenta que tengas abierta en claude.ai) y un campo para pegar el código. Claude Code sigue con la cuenta que tenías.
 - **La app de escritorio de Claude**: al pasarla a otra cuenta se cierra y se vuelve a abrir con la sesión de esa cuenta (la primera vez hay que iniciar sesión en ella y a partir de ahí se guarda). El consumo que apunta la app de escritorio se usa cuando cswap no puede leerlo.
 

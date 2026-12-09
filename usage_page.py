@@ -7,24 +7,20 @@ import customtkinter as ctk
 
 import state
 import usage
-from theme import ACCENT, AMBER, BORDER, CARD, GREEN, MUTED, TEXT, TRACK, font
+from theme import ACCENT, AMBER, BORDER, GREEN, MUTED, ON_ACCENT, TEXT, TRACK, font
 from widgets import Meter, Page, button, card, notice, pill, segmented, text
 
 MODE_LABELS = {"auto": "Automático", "manual": "Manual"}
 DARK_TEXT = ("#ffffff", "#0e1015")  # sobre el verde claro del tema oscuro
 
 
-def dropdown(master, command):
-    return ctk.CTkOptionMenu(
-        master, values=["—"], command=command, width=170, height=30, corner_radius=8,
-        font=font(12), dropdown_font=font(12), fg_color=TRACK, button_color=TRACK,
-        button_hover_color=BORDER, text_color=TEXT, dropdown_fg_color=CARD,
-        dropdown_hover_color=TRACK, dropdown_text_color=TEXT, dynamic_resizing=False)
+APPS = {"code": "Claude Code", "desktop": "Claude Desktop"}
 
 
 class UseCard:
     """Cómo se usan las cuentas. Automático: Code y escritorio con la misma cuenta, pasan
-    juntos a otra al agotarse. Manual: un desplegable para cada uno, sin cambios solos."""
+    juntos a otra al agotarse; no hace falta elegir nada. Manual: cada cuenta con un selector
+    para ponerle Claude Code o Claude Desktop (una puede llevar los dos)."""
 
     def __init__(self, master, actions):
         self.actions = actions
@@ -37,126 +33,80 @@ class UseCard:
         self.mode = segmented(head, list(MODE_LABELS.values()), command=self.change_mode,
                               height=28)
         self.mode.pack(side="right")
-
-        self.auto = ctk.CTkFrame(inner, fg_color="transparent")
-        self.explain = text(self.auto, "", 12, MUTED, wrap=True)
-        self.explain.pack(fill="x")
-        self.now = text(self.auto, "", 12, wrap=True)
-        self.now.pack(fill="x", pady=(6, 0))
-
         self.manual = ctk.CTkFrame(inner, fg_color="transparent")
-        self.code_row, self.code_menu = self.row("Claude Code", self.pick_code)
-        self.desk_row, self.desk_menu = self.row("Escritorio", self.pick_desktop)
-        self.note = text(self.manual, "", 11, MUTED, wrap=True)
-        self.note.pack(fill="x", pady=(8, 0))
-
-    # lo que dice el modo automático según lo que esté instalado (Code, escritorio)
-    EXPLAIN = {
-        (True, True): "Claude Code y la app de escritorio van con la misma cuenta y, "
-                      "cuando se agota, pasan solos a la otra.",
-        (True, False): "Claude Code usa una cuenta y, cuando se agota, pasa solo a la otra.",
-        (False, True): "La app de escritorio usa una cuenta y, cuando se agota, pasa sola a "
-                       "la otra.",
-    }
-
-    def row(self, label, command):
-        line = ctk.CTkFrame(self.manual, fg_color="transparent")
-        line.pack(fill="x", pady=(8, 0))
-        text(line, label, 13).pack(side="left")
-        menu = dropdown(line, command)
-        menu.pack(side="right")
-        return line, menu
+        self.rows = []
 
     # ── datos ──
-
-    def labels(self, for_code=True):
-        """El nombre de cada cuenta en un desplegable, diciendo si no se puede usar ahí (la
-        sesión caducada es la de Claude Code: en el escritorio sí se puede usar)."""
-        names = {}
-        for acc in self.accounts:
-            name = usage.display_name(acc)
-            if name in names.values():
-                name = f"{name} ({acc.get('number')})"
-            if for_code and usage.needs_login(acc):
-                name += " · sin sesión"
-            elif usage.exhausted(acc, "sevenDay"):
-                name += " · agotada"
-            names[acc.get("number")] = name
-        return names
 
     def update(self, accounts):
         self.accounts = accounts
         mode = state.mode()
         self.mode.set(MODE_LABELS[mode])
-        names, desk_names = self.labels(), self.labels(for_code=False)
-        code = next((acc for acc in accounts if acc.get("active")), None)
-        desk = next((acc for acc in accounts if acc.get("desktop")), None)
-        # solo lo que está instalado en este ordenador
-        has_code = self.actions["code_installed"]()
-        has_desktop = self.actions["desktop_installed"]()
-        if not (has_code or has_desktop):
-            has_code = True  # sin ninguno no hay cuentas que enseñar; por si acaso, Code
-        self.code_menu.configure(values=list(names.values()) or ["—"])
-        self.desk_menu.configure(values=list(desk_names.values()) or ["—"])
-        self.code_menu.set(names.get(code.get("number")) if code else "—")
-        self.desk_menu.set(desk_names.get(desk.get("number")) if desk else "—")
-
-        self.explain.configure(text=self.EXPLAIN[(has_code, has_desktop)])
-        parts = []
-        if has_code:
-            parts.append(f"Code: {usage.display_name(code) if code else '—'}")
-        if has_desktop:
-            parts.append(f"Escritorio: {usage.display_name(desk) if desk else '—'}")
-        self.now.configure(text="Ahora  ·  " + "  ·  ".join(parts))
-        both = has_code and has_desktop
-        self.note.configure(text="Nada cambia solo." + (" Puedes poner la misma en los dos."
-                                                        if both else ""))
-
-        self.auto.pack_forget()
         self.manual.pack_forget()
-        (self.auto if mode == "auto" else self.manual).pack(fill="x", pady=(10, 0))
-        for row, shown in ((self.code_row, has_code), (self.desk_row, has_desktop)):
-            row.pack_forget()
-            if shown:
-                row.pack(fill="x", pady=(8, 0), before=self.note)
+        if mode != "manual":
+            return
+        # solo lo que está instalado en este ordenador
+        apps = [key for key, installed in (("code", self.actions["code_installed"]()),
+                                           ("desktop", self.actions["desktop_installed"]()))
+                if installed] or ["code"]  # sin ninguno no hay cuentas que enseñar
+        for row in self.rows:
+            row.destroy()
+        self.rows = [self.account_row(acc, apps) for acc in accounts]
+        self.manual.pack(fill="x", pady=(4, 0))
+
+    def account_row(self, acc, apps):
+        """Una cuenta: su nombre y un selector con las apps que lleva (se pueden marcar las
+        dos). Lo que no se puede usar ahí (sin sesión, agotada) sale apagado."""
+        line = ctk.CTkFrame(self.manual, fg_color="transparent")
+        line.pack(fill="x", pady=(10, 0))
+        name = usage.display_name(acc)
+        if usage.needs_login(acc):
+            name += " · sin sesión"
+        elif usage.exhausted(acc, "sevenDay"):
+            name += " · agotada"
+        uses = {"code": bool(acc.get("active")), "desktop": bool(acc.get("desktop"))}
+        usable = {"code": not usage.needs_login(acc) and not usage.exhausted(acc, "sevenDay"),
+                  "desktop": not usage.exhausted(acc, "sevenDay")
+                             and bool(acc.get("organizationUuid"))}
+        picks = ctk.CTkFrame(line, fg_color="transparent")
+        picks.pack(side="right")
+        for key in reversed(apps):
+            on = uses[key]
+            ctk.CTkButton(
+                picks, text=APPS[key], height=26, width=96, corner_radius=8,
+                font=font(11), fg_color=ACCENT if on else TRACK,
+                hover_color=ACCENT if on else BORDER, text_color=ON_ACCENT if on else TEXT,
+                text_color_disabled=MUTED,
+                state="normal" if on or usable[key] else "disabled",
+                command=lambda key=key: self.pick(key, acc),
+            ).pack(side="right", padx=(6, 0))
+        text(line, name, 13, wrap=True).pack(side="left", fill="x", expand=True)
+        return line
 
     # ── elegir ──
-
-    def account_named(self, label, for_code=True):
-        names = self.labels(for_code)
-        number = next((n for n, name in names.items() if name == label), None)
-        return next((acc for acc in self.accounts if acc.get("number") == number), None)
 
     def change_mode(self, label):
         mode = next(key for key, shown in MODE_LABELS.items() if shown == label)
         state.set_setting("mode", mode)
         self.actions["mode_changed"]()
 
-    def pick_code(self, label):
-        acc = self.account_named(label)
-        if not acc or acc.get("active"):
-            return
-        if self.confirm(f"¿Pasar Claude Code a {usage.display_name(acc)}?",
-                        "Las sesiones abiertas siguen, ahora con esa cuenta."):
-            self.actions["switch"](acc.get("number"))
-
-    def pick_desktop(self, label):
-        acc = self.account_named(label, for_code=False)
-        if not acc or acc.get("desktop"):
-            return
-        if self.confirm(f"¿Pasar la app de escritorio a {usage.display_name(acc)}?",
-                        "Se cerrará y se volverá a abrir con esa cuenta. La conversación "
-                        "abierta se queda en la cuenta anterior."):
-            self.actions["desktop"](acc)
+    def pick(self, key, acc):
+        """Pasar esa app a esta cuenta. La que ya la lleva no hace nada: cada app va siempre
+        con una cuenta, se cambia eligiendo otra."""
+        if key == "code" and not acc.get("active"):
+            if self.confirm(f"¿Pasar Claude Code a {usage.display_name(acc)}?",
+                            "Las sesiones abiertas siguen, ahora con esa cuenta."):
+                self.actions["switch"](acc.get("number"))
+        elif key == "desktop" and not acc.get("desktop"):
+            if self.confirm(f"¿Pasar la app de escritorio a {usage.display_name(acc)}?",
+                            "Se cerrará y se volverá a abrir con esa cuenta. La conversación "
+                            "abierta se queda en la cuenta anterior."):
+                self.actions["desktop"](acc)
 
     def confirm(self, question, detail):
-        """Un desplegable se cambia sin querer con facilidad: se pregunta antes. Si se dice
-        que no, vuelve a enseñar la cuenta que había."""
-        if messagebox.askyesno("Cambiar de cuenta", f"{question}\n\n{detail}",
-                               parent=self.frame):
-            return True
-        self.update(self.accounts)
-        return False
+        """Se pregunta antes de cambiar: un clic se da sin querer con facilidad."""
+        return messagebox.askyesno("Cambiar de cuenta", f"{question}\n\n{detail}",
+                                   parent=self.frame)
 
 
 class AccountCard:
