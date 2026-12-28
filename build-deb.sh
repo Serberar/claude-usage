@@ -39,7 +39,7 @@ Exec=/usr/bin/claude-usage
 Icon=claude-usage
 Terminal=false
 Categories=Utility;Development;
-StartupWMClass=ClaudeUsage
+StartupWMClass=Claudeusage
 DESK
 cat > "$pkg/DEBIAN/control" <<CTRL
 Package: claude-usage
