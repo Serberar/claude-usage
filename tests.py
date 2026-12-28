@@ -28,6 +28,7 @@ import plugins
 import prerequisites
 import state
 import system
+import tray
 import updater
 import usage
 import windows
@@ -937,6 +938,26 @@ def test_linux_autostart(tmp):
         assert autostart.autostart_enabled() and "--tray" in file.read_text(encoding="utf-8")
         autostart.set_autostart(False)
         assert not file.exists()
+
+
+def test_linux_tray():
+    """En Linux el icono necesita su propio bucle: la ventana es de Tk, no de GTK."""
+    class Icon:
+        def __init__(self, *_args, **_kwargs):
+            self.ran = threading.Event()
+
+        def run(self):
+            self.ran.set()
+
+        def run_detached(self):
+            raise AssertionError("sin bucle de GTK el icono no sale")
+
+    fake = mock.Mock(Icon=Icon, Menu=lambda *_args: None)
+    with mock.patch.object(tray, "pystray", fake), mock.patch.object(tray, "LINUX", True):
+        assert tray.Tray(None).icon.ran.wait(2)
+    assert tray.tray_label(41.6) == "42%" and tray.tray_label(None) == ""
+    for used in (None, 0, 42, 100, 130):
+        assert tray.gauge_image(used).size == (64, 64)
 
 
 def test_linux_sessions():
