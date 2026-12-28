@@ -23,6 +23,7 @@ import autostart
 import catalog
 import claude_session
 import desktop
+import escala
 import paths
 import plugins
 import prerequisites
@@ -938,6 +939,19 @@ def test_linux_autostart(tmp):
         assert autostart.autostart_enabled() and "--tray" in file.read_text(encoding="utf-8")
         autostart.set_autostart(False)
         assert not file.exists()
+
+
+def test_linux_scale():
+    for output, dpi in (("Xcursor.size:\t48\nXft.dpi:\t192\n", 192), ("Xft.dpi: 120.5\n", 120.5),
+                        ("Xft.dpi: 7\n", 96), ("", 96)):
+        with mock.patch.object(escala.subprocess, "run", return_value=mock.Mock(stdout=output)):
+            assert escala.dpi_del_escritorio() == dpi
+    with mock.patch.object(escala.subprocess, "run", side_effect=FileNotFoundError):
+        assert escala.dpi_del_escritorio() == 96
+    root = mock.Mock()
+    with mock.patch.object(escala, "dpi_del_escritorio", return_value=192.0):
+        assert escala.ajustar(root) == 2
+    root.tk.call.assert_called_once_with("tk", "scaling", 192 / 72)
 
 
 def test_linux_tray():

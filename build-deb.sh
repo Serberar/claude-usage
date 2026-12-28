@@ -47,7 +47,7 @@ Version: $version
 Architecture: all
 Maintainer: Sergio Bernabé <Serberar@users.noreply.github.com>
 Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
-Depends: python3 (>= 3.12), python3-tk, python3-pil, python3-pil.imagetk, python3-packaging, python3-pystray, python3-gi, gir1.2-ayatanaappindicator3-0.1, gir1.2-notify-0.7, fonts-dejavu-core, fonts-noto-color-emoji, curl, procps, xdg-utils, pkexec | policykit-1
+Depends: python3 (>= 3.12), python3-tk, python3-pil, python3-pil.imagetk, python3-packaging, python3-pystray, python3-gi, gir1.2-ayatanaappindicator3-0.1, gir1.2-notify-0.7, x11-xserver-utils, fonts-ubuntu, fonts-dejavu-core, fonts-noto-color-emoji, curl, procps, xdg-utils, pkexec | policykit-1
 Section: utils
 Priority: optional
 Homepage: https://github.com/Serberar/claude-usage

@@ -17,6 +17,7 @@ from PIL import Image, ImageTk
 import accounts
 from applog import log
 import desktop
+import escala
 import relay_mcp
 import state
 import updater
@@ -47,6 +48,10 @@ WIDTH = 410 if LINUX else 360  # las letras de Linux son más anchas
 class App(ctk.CTk):
     def __init__(self, start_hidden=False, listener=None):
         super().__init__(fg_color=BG, className="ClaudeUsage")
+        if LINUX:  # CustomTkinter solo mira la escala de la pantalla en Windows y macOS
+            factor = escala.ajustar(self)
+            ctk.set_window_scaling(factor)
+            ctk.set_widget_scaling(factor)
         self.queue = queue.Queue()
         self.poll_queue()
         self.listener = listener
@@ -80,7 +85,7 @@ class App(ctk.CTk):
         scale = ctk.ScalingTracker.get_window_scaling(self)
         height = min(860, int(self.winfo_screenheight() / scale * 0.85))
         self.geometry(f"{WIDTH}x{height}")
-        self.minsize(WIDTH, 520)
+        self.minsize(WIDTH, min(640, height))  # por debajo se cortarían los textos
 
         shell = ctk.CTkFrame(self, fg_color="transparent")
         shell.pack(fill="both", expand=True, padx=18, pady=(16, 12))
