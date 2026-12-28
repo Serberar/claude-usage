@@ -3,6 +3,8 @@ tema de Windows."""
 
 import customtkinter as ctk
 
+from paths import LINUX
+
 ctk.set_appearance_mode("system")
 
 BG = ("#f3f4f7", "#0e1015")
@@ -19,8 +21,8 @@ GREEN = ("#15803d", "#4ade80")
 AMBER = ("#b45309", "#fbbf24")
 ORANGE = ("#c2410c", "#fb923c")
 RED = ("#dc2626", "#f87171")
-FONT = "Segoe UI Variable Text"  # Windows 11; en Windows 10 Tk usa la de por defecto
-MONO = "Cascadia Mono"
+FONT = "Ubuntu" if LINUX else "Segoe UI Variable Text"  # Windows 11; en Windows 10 Tk usa la de por defecto
+MONO = "Ubuntu Mono" if LINUX else "Cascadia Mono"
 
 
 def font(size, bold=False):

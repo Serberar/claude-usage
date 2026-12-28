@@ -3,10 +3,19 @@ instalarlo si falta."""
 
 import re
 
+from paths import LINUX
 from system import StepError, find, refresh_path, run
 
 
+def run_shell_script(url, log):
+    """El instalador oficial para Linux. pipefail: si la descarga falla, que se note."""
+    run(["bash", "-c", 'set -o pipefail; curl -fsSL "$1" | bash', "instalar", url], log)
+
+
 def run_installer_script(url, log):
+    if LINUX:
+        run_shell_script(url.removesuffix(".ps1") + ".sh", log)
+        return
     run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
          f"irm {url} | iex"], log)
 
@@ -34,6 +43,13 @@ def node_ok():
     return bool(match) and int(match.group(1)) >= 22
 
 
+def install_node(log):
+    if LINUX:  # pkexec pide la contraseña en una ventana del escritorio
+        run(["pkexec", "apt-get", "install", "-y", "nodejs", "npm"], log)
+    else:
+        winget_install("OpenJS.NodeJS.LTS", log)
+
+
 def install_cswap(log):
     ensure("uv", log)
     run(["uv", "tool", "install", "claude-swap"], log)
@@ -46,8 +62,7 @@ REQUIREMENTS = {
     "uv": ("uv", lambda: bool(find("uv")),
            lambda log: run_installer_script("https://astral.sh/uv/install.ps1", log)),
     "winget": ("winget", lambda: bool(find("winget")), None),
-    "node": ("Node.js 22 o más nuevo", node_ok,
-             lambda log: winget_install("OpenJS.NodeJS.LTS", log)),
+    "node": ("Node.js 22 o más nuevo", node_ok, install_node),
     "cswap": ("claude-swap", lambda: bool(find("cswap")), install_cswap),
 }
 

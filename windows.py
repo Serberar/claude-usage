@@ -4,6 +4,8 @@ import socket
 import sys
 from pathlib import Path
 
+from paths import LINUX
+
 INSTANCE_PORT = 47821  # puerto local con el que la app detecta si ya está abierta
 NOTIFY_ROOT = r"Control Panel\NotifyIconSettings"
 
@@ -15,6 +17,8 @@ def listen_for_other_instances():
     sock = socket.socket()
     if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    elif LINUX:  # poder volver a abrirla justo después de cerrarla (sigue sin dejar dos a la vez)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         sock.bind(("127.0.0.1", INSTANCE_PORT))
     except OSError:
@@ -59,6 +63,8 @@ def tray_icon_entries():
     """Las entradas de Windows 11 del icono de este .exe junto al reloj: {clave: IsPromoted}.
     IsPromoted es None si nadie lo ha decidido aún en Configuración. Vacío en Windows 10."""
     entries = {}
+    if LINUX:
+        return entries
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, NOTIFY_ROOT) as settings:

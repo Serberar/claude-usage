@@ -6,13 +6,13 @@ cuenta; nunca tokens ni el contenido de las conversaciones. Rota a 1 MB (3 archi
 """
 
 import logging
-import os
 import sys
 import threading
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
 
-LOG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "ClaudeUsage" / "logs"
+from paths import config_dir
+
+LOG_DIR = config_dir() / "ClaudeUsage" / "logs"
 LOG_FILE = LOG_DIR / "claude-usage.log"
 
 log = logging.getLogger("claude_usage")

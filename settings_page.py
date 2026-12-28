@@ -1,7 +1,6 @@
 """La pestaña Ajustes: preparar lo que falta, las cuentas, los plugins y las opciones
 generales. La página solo coloca las secciones; cada una es su propia clase."""
 
-import os
 import tkinter as tk
 import tkinter.messagebox as messagebox
 
@@ -17,6 +16,7 @@ import prerequisites
 import relay_mcp
 import state
 from plugins_page import plugin_details
+from system import open_file
 from theme import ACCENT, AMBER, GREEN, MUTED, ON_ACCENT, RED, TEXT, TRACK, font
 from widgets import (LogBox, Page, big_button, button, card, entry, fold_card, fold_row, link,
                      notice, segmented, switch, text, textbox)
@@ -101,7 +101,7 @@ class SettingsPage(Page):
                      "del mismo %.",
                      "La raya de la barra semanal marca lo que deberías llevar gastado "
                      "para llegar justo al reinicio: si la barra la pasa, vas rápido.",
-                     "Los avisos de Windows saltan cuando la cuenta en uso pasa del 90 % del "
+                     "Los avisos saltan cuando la cuenta en uso pasa del 90 % del "
                      "límite de 5 horas, cuando una cuenta agotada vuelve a estar disponible "
                      "y cuando la sesión de una cuenta caduca o está a punto.",
                      "En automático (pestaña Uso), Claude Code cambia a la cuenta con más "
@@ -114,7 +114,7 @@ class SettingsPage(Page):
         """Para ver qué ha fallado (o mandárselo a quien lo vaya a arreglar)."""
         folder = applog.LOG_DIR
         folder.mkdir(parents=True, exist_ok=True)
-        os.startfile(applog.LOG_FILE if applog.LOG_FILE.exists() else folder)
+        open_file(applog.LOG_FILE if applog.LOG_FILE.exists() else folder)
 
     def section(self, title):
         return fold_card(self.body, title, self.open_sections)
@@ -373,7 +373,7 @@ class PluginForm:
 
 
 class GeneralSection:
-    """Abrir al iniciar Windows, el icono junto al reloj, los avisos y el cambio automático."""
+    """Abrir al iniciar sesión, el icono junto al reloj, los avisos y el cambio automático."""
 
     TRAY_SHOWS = {"five": "5 horas", "week": "Semanal", "worst": "El peor"}
     THRESHOLDS = (80, 90, 95)
@@ -383,7 +383,7 @@ class GeneralSection:
         self.autostart = tk.BooleanVar(value=autostart.autostart_enabled())
 
     def render(self, box):
-        switch(box, "Abrir al iniciar Windows", self.autostart, self.toggle_autostart)
+        switch(box, "Abrir al iniciar sesión", self.autostart, self.toggle_autostart)
         entries = tray_icon_entries()
         if entries:  # Windows 11 y el icono ya creado
             tray = tk.BooleanVar(value=any(entries.values()))
@@ -391,7 +391,7 @@ class GeneralSection:
                    lambda: self.toggle_tray_icon(tray))
         self.choice(box, "El icono marca", self.TRAY_SHOWS, "tray_shows",
                     after=self.page.app.update_tray)
-        self.setting_switch(box, "Avisos de Windows", "notify")
+        self.setting_switch(box, "Avisos", "notify")
 
         # automático o manual se elige arriba en la pestaña Uso; aquí, cuándo cambia Code
         self.choice(box, "En automático, Code cambia al",
@@ -435,7 +435,7 @@ class GeneralSection:
         return row
 
     def toggle_autostart(self):
-        self.flip(self.autostart, autostart.set_autostart, "Abrir al iniciar Windows")
+        self.flip(self.autostart, autostart.set_autostart, "Abrir al iniciar sesión")
 
     def toggle_tray_icon(self, var):
         self.flip(var, set_tray_icon_visible, "Icono junto al reloj")

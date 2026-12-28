@@ -2,14 +2,13 @@
 cada sesión y si enseña su barra en Claude Code."""
 
 import json
-import os
-from pathlib import Path
 
+from paths import config_dir
 from plugins import CLAUDE_DIR
 from system import write_atomic
 
 LEVELS = ["off", "lite", "full", "ultra"]
-CONFIG = Path(os.environ.get("APPDATA", Path.home())) / "ponytail" / "config.json"
+CONFIG = config_dir() / "ponytail" / "config.json"
 BAND = CLAUDE_DIR / ".ponytail-band"  # con "off" dentro, Ponytail no enseña su barra
 
 

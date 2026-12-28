@@ -1,12 +1,14 @@
 """Ejecutar programas de fuera y escribir archivos sin dejarlos a medias."""
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 from applog import log as log_file
+from paths import LINUX
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
@@ -18,7 +20,15 @@ class StepError(RuntimeError):
 
 
 def refresh_path():
-    """Relee el PATH del registro: lo recién instalado no está en el PATH de este proceso."""
+    """Relee el PATH del registro: lo recién instalado no está en el PATH de este proceso.
+    En Linux, abierta desde el menú, faltan ~/.local/bin y el Node de nvm: se añaden."""
+    if LINUX:
+        nvm = sorted((Path.home() / ".nvm" / "versions" / "node").glob("v*/bin"),
+                     key=lambda p: [int(n) for n in re.findall(r"\d+", p.parent.name)])
+        extra = [str(LOCAL_BIN), *(str(p) for p in nvm[-1:])]
+        current = os.environ.get("PATH", "").split(os.pathsep)
+        os.environ["PATH"] = os.pathsep.join(dict.fromkeys(p for p in current + extra if p))
+        return
     try:
         import winreg
     except ImportError:
@@ -46,7 +56,7 @@ def find(name):
         found = shutil.which(name)
     if found:
         return found
-    candidate = LOCAL_BIN / f"{name}.exe"
+    candidate = LOCAL_BIN / (name if LINUX else f"{name}.exe")
     return str(candidate) if candidate.exists() else None
 
 
@@ -87,6 +97,15 @@ def run(args, log=quiet, timeout=900, answer=None, ok_codes=(0,)):
         log_file.warning("%s: código %s: %s", " ".join(args[:2]), proc.returncode, message)
         raise StepError(message)
     return proc.stdout
+
+
+def open_file(path):
+    """Abre un archivo o una carpeta con el programa del sistema."""
+    if LINUX:
+        subprocess.Popen(["xdg-open", str(path)], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        os.startfile(path)
 
 
 def write_atomic(path, text, encoding="utf-8", errors="strict"):

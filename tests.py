@@ -8,25 +8,43 @@ import hashlib
 import io
 import json
 import logging
+import os
 import sys
 import tempfile
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
 import accounts
 import applog
+import autostart
 import catalog
+import claude_session
 import desktop
+import paths
 import plugins
 import prerequisites
 import state
 import system
 import updater
 import usage
+import windows
 
 NOW = datetime(2026, 10, 24, 12, 0, tzinfo=timezone.utc)
+
+
+def as_windows(fn):
+    """La prueba es de la versión de Windows, se pase donde se pase."""
+    import functools
+
+    @functools.wraps(fn)
+    def test(*args):
+        with mock.patch.object(updater, "LINUX", False):
+            fn(*args)
+    test.takes_tmp = bool(fn.__code__.co_argcount)
+    return test
 
 
 def iso(dt):
@@ -253,6 +271,7 @@ def test_forget_past_windows():
     assert usage.window_note(accounts[0]["usage"]["fiveHour"]) == usage.RELOADED_NOTE
 
 
+@as_windows
 def test_download_update(tmp):
     # solo se acepta el .exe publicado: con otra huella se borra y no se instala
     body = b"MZ" + b"x" * 100
@@ -276,6 +295,7 @@ def test_download_update(tmp):
         updater.github_request, sys.executable = real_request, real_executable
 
 
+@as_windows
 def test_desktop_usage():
     org1, org2 = "org-1", "org-2"
     t = NOW - timedelta(minutes=5)
@@ -350,6 +370,7 @@ def test_mode(tmp):
     state.set_setting("mode", "manual")     # lo elegido manda
     assert state.mode() == "manual"
 
+@as_windows
 def test_desktop_profiles(tmp):
     data, profiles = tmp / "Claude", tmp / "perfiles"
     (data / "Network").mkdir(parents=True)
@@ -630,6 +651,7 @@ def test_fetch_newer_release():
                 assert updater.fetch_newer_release() is None, tag
 
 
+@as_windows
 def test_can_self_update():
     release = {"assets": [{"name": "claudeusage.EXE", "digest": "sha256:ab"}]}
     assert updater.exe_asset(release)["digest"] == "sha256:ab"  # el nombre da igual en mayúsculas
@@ -713,7 +735,7 @@ def test_run_command_errors():
     fails(["programa-que-no-existe-xyz"], "no encuentro programa-que-no-existe-xyz")
     fails([py, "-c", "import time; time.sleep(5)"], "tardó demasiado", timeout=0.5)
     assert system.find("programa-que-no-existe-xyz") is None
-    assert system.find(Path(py).stem)
+    assert system.find("sh" if os.name == "posix" else Path(py).stem)
 
 
 def test_applog(tmp):
@@ -863,12 +885,73 @@ def test_claude_login_status():
                 assert accounts.claude_login_status() == {"loggedIn": False}
 
 
+# ── Linux ──
+
+def test_linux_paths():
+    assert paths.config_dir({"XDG_CONFIG_HOME": "/x"}, linux=True) == Path("/x")
+    assert paths.config_dir({}, linux=True) == Path.home() / ".config"
+    assert paths.config_dir({"APPDATA": "/a"}, linux=False) == Path("/a")
+    assert not desktop.installed(linux=True)
+    with mock.patch.object(windows, "LINUX", True), mock.patch.object(updater, "LINUX", True):
+        assert windows.tray_icon_entries() == {}  # sin tocar el registro de Windows
+        updater.sync_installed_version()
+
+
+def test_linux_update():
+    body = b"paquete"
+    good = {"name": "claude-usage_9.0.0_all.deb", "browser_download_url": "u",
+            "digest": "sha256:" + hashlib.sha256(body).hexdigest()}
+    release = {"assets": [{"name": "ClaudeUsage.exe", "digest": "sha256:ab"}, good]}
+    assert updater.deb_asset(release) is good
+    assert updater.deb_asset({"assets": [dict(good, digest=None)]}) is None
+    seen = []
+
+    def fake_run(args):
+        seen.append((args, Path(args[-1]).read_bytes()))
+    with mock.patch.object(updater, "LINUX", True), \
+            mock.patch.object(updater, "github_request", lambda url, timeout: _Resp(body)), \
+            mock.patch.object(updater, "run", fake_run):
+        assert not updater.can_self_update(release)  # desde el código fuente nunca
+        with mock.patch.object(updater, "from_deb", return_value=True):
+            assert updater.can_self_update(release)
+            assert not updater.can_self_update({"assets": release["assets"][:1]})
+        new = updater.download_update(release)
+        assert updater.install_update(new) == updater.DEB_LAUNCHER
+        args, content = seen[0]
+        assert args[:4] == ["pkexec", "apt-get", "install", "-y"] and content == body
+        assert not Path(args[-1]).parent.exists()  # no deja la descarga
+        try:
+            updater.download_update({"assets": [dict(good, digest="sha256:00")]})
+            raise AssertionError("instaló un paquete cambiado")
+        except RuntimeError:
+            pass
+        assert len(seen) == 1
+
+
+def test_linux_autostart(tmp):
+    file = tmp / "autostart" / "claude-usage.desktop"
+    with mock.patch.object(autostart, "LINUX", True), \
+            mock.patch.object(autostart, "DESKTOP_FILE", file):
+        assert not autostart.autostart_enabled()
+        autostart.set_autostart(True)
+        assert autostart.autostart_enabled() and "--tray" in file.read_text(encoding="utf-8")
+        autostart.set_autostart(False)
+        assert not file.exists()
+
+
+def test_linux_sessions():
+    with mock.patch.object(claude_session, "LINUX", True), \
+            mock.patch.object(claude_session, "run", return_value="  123     60\n  9 5\n"):
+        found = claude_session.claude_sessions()
+    assert [pid for pid, _ in found] == [123, 9]
+    assert abs(found[0][1] - (time.time() - 60)) < 3
+
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")  # la consola de Windows no es UTF-8 (✔)
     tests = [(name, fn) for name, fn in globals().items() if name.startswith("test_")]
     for name, fn in tests:
-        if fn.__code__.co_argcount:
+        if getattr(fn, "takes_tmp", fn.__code__.co_argcount):
             with tempfile.TemporaryDirectory() as tmp:
                 fn(Path(tmp))
         else:

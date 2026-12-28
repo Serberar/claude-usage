@@ -22,10 +22,11 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from paths import config_dir
 from system import write_atomic
 
 NAME = "claude-usage-relevo"
-RELAY_DIR = Path(os.environ.get("APPDATA", Path.home())) / "ClaudeUsage" / "relevo"
+RELAY_DIR = config_dir() / "ClaudeUsage" / "relevo"
 RELAY_FILE = RELAY_DIR / "relevo.md"
 STATUS_FILE = RELAY_DIR / "estado.json"  # lo escribe Claude Usage cada minuto
 STATUS_MAX_AGE = 15 * 60  # más viejo, la app no está abierta: se mira la app de escritorio

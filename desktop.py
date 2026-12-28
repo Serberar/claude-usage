@@ -22,10 +22,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from applog import log as log_file
+from paths import LINUX, config_dir
 from state import STATE_FILE, load_state, save_state
 from system import NO_WINDOW, StepError, run, write_atomic
 
-DATA = Path(os.environ.get("APPDATA", Path.home())) / "Claude"
+DATA = config_dir() / "Claude"
 INSTALL = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "AnthropicClaude"
 PROFILES = STATE_FILE.parent / "desktop"
 LOG = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Claude" / "logs" / "main.log"
@@ -37,7 +38,9 @@ ALLOWLIST = "dxt:allowlistLastUpdated:"  # lo escribe al entrar en cada organiza
 FILES_FREE_WAIT = 15  # segundos esperando a que Windows suelte los archivos de la app
 
 
-def installed(data=DATA, install=INSTALL):
+def installed(data=DATA, install=INSTALL, linux=LINUX):
+    if linux:  # solo se sabe cambiar de cuenta la app de Windows
+        return False
     return (install / "claude.exe").exists() and data.exists()
 
 

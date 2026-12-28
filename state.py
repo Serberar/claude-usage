@@ -2,13 +2,12 @@
 cambiadas y cuándo se tocaron los plugins por última vez)."""
 
 import json
-import os
 import threading
-from pathlib import Path
 
+from paths import config_dir
 from system import write_atomic
 
-STATE_FILE = Path(os.environ.get("APPDATA", Path.home())) / "ClaudeUsage" / "state.json"
+STATE_FILE = config_dir() / "ClaudeUsage" / "state.json"
 _lock = threading.Lock()  # guardan a la vez la ventana y los hilos de fondo
 
 

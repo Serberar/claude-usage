@@ -8,8 +8,13 @@ Otras formas de arrancarla (no abren la ventana):
 """
 
 import sys
+from pathlib import Path
 
-import applog
+VENDOR = Path(__file__).with_name("vendor")
+if VENDOR.is_dir():  # el paquete .deb trae CustomTkinter dentro
+    sys.path.append(str(VENDOR))
+
+import applog  # noqa: E402
 
 if __name__ == "__main__":
     if "--relevo" in sys.argv:

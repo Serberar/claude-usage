@@ -2,7 +2,7 @@
 
 **Español** · [English](README.en.md)
 
-Pequeña app de escritorio para Windows que muestra el consumo de tus cuentas de Claude Code sin tener que abrir el navegador.
+Pequeña app de escritorio para Windows y Linux que muestra el consumo de tus cuentas de Claude Code sin tener que abrir el navegador.
 
 <p align="center"><img src="docs/uso.webp" width="420" alt="Pestaña Uso con cuentas de ejemplo"></p>
 
@@ -98,6 +98,12 @@ pip install pyinstaller==6.22.3 -r requirements.txt
 ```
 
 Deja en `dist/` el ejecutable y el instalador con la versión que pone `VERSION` en `version.py` (también va dentro del ejecutable, en Propiedades > Detalles).
+
+En Linux, `./build-deb.sh` deja en `dist/` el paquete `.deb` (hacen falta `pip` y Pillow).
+
+## Linux (Ubuntu 24.04 o Debian 13, o más nuevos)
+
+Descarga el `.deb` de *Releases* e instálalo con `sudo apt install ./claude-usage_*_all.deb`. Se actualiza igual que en Windows; el sistema pide la contraseña al instalar. Los datos van a `~/.config/ClaudeUsage`. En Linux no se cambia de cuenta la app de escritorio de Claude: solo Claude Code.
 
 ## Publicar una versión
 

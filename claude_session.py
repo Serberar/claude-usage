@@ -5,6 +5,7 @@ import time
 
 import desktop
 
+from paths import LINUX
 from state import load_state, save_state
 from system import StepError, run
 
@@ -15,6 +16,8 @@ def claude_sessions():
     Si Windows no deja leer la hora de inicio, cuenta como 0 (abierta desde siempre). La app
     de escritorio también se llama claude.exe: esa no cuenta (antes se cerraba con esto).
     """
+    if LINUX:
+        return _linux_sessions()
     skip = "|".join(re.escape(str(p)) for p in (desktop.INSTALL, desktop.DATA))
     script = ("Get-Process claude -ErrorAction SilentlyContinue | "
               f"Where-Object {{ \"$($_.Path)\" -notmatch '^({skip})' }} | ForEach-Object {{ "
@@ -26,6 +29,16 @@ def claude_sessions():
         return []
     return [tuple(map(int, line.split())) for line in out.splitlines()
             if re.fullmatch(r"\d+ \d+", line.strip())]
+
+
+def _linux_sessions():
+    try:
+        out = run(["ps", "-C", "claude", "-o", "pid=,etimes="], timeout=30, ok_codes=(0, 1))
+    except StepError:
+        return []
+    now = int(time.time())
+    return [(int(pid), now - int(age)) for pid, age in
+            (line.split() for line in out.splitlines() if re.fullmatch(r"\s*\d+\s+\d+\s*", line))]
 
 
 def mark_changed():
@@ -46,7 +59,7 @@ def close_claude(log):
         log("No había ninguna sesión de Claude Code abierta.")
     for pid, _start in sessions:
         try:
-            run(["taskkill", "/PID", str(pid), "/T", "/F"], log)
+            run(["kill", str(pid)] if LINUX else ["taskkill", "/PID", str(pid), "/T", "/F"], log)
         except StepError:
             pass  # ya se había cerrado
     log("Vuelve a abrir Claude Code: en VS Code abre otra vez su panel y en la terminal "

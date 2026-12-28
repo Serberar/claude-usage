@@ -6,11 +6,14 @@ import json
 import urllib.request
 from pathlib import Path
 
-from prerequisites import ensure, winget_install, winget_uninstall
-from system import StepError, find, refresh_path, run, write_atomic
+from paths import LINUX
+from prerequisites import ensure, run_shell_script, winget_install, winget_uninstall
+from system import LOCAL_BIN, StepError, find, refresh_path, run, write_atomic
 
 CLAUDE_DIR = Path.home() / ".claude"
 WINGET_NO_UPDATE = -1978335189  # winget upgrade cuando ya está en la última versión
+# en Linux, los paquetes globales de npm van a ~/.local: el npm del sistema pediría root
+NPM_GLOBAL = ["-g", "--prefix", str(LOCAL_BIN.parent)] if LINUX else ["-g"]
 QUALITY = {"no_afecta": "No afecta", "sin_probar": "Sin probar", "empeora": "Empeora"}
 
 
@@ -155,6 +158,7 @@ class Rtk(Tool):
     """Programa aparte; activarlo es engancharlo a Claude Code con rtk init."""
 
     package = "rtk-ai.rtk"
+    script = "https://raw.githubusercontent.com/rtk-ai/rtk/HEAD/install.sh"  # Linux
 
     def status(self, _plugins):
         if not find("rtk"):
@@ -163,19 +167,28 @@ class Rtk(Tool):
 
     def install(self, log):
         if not find("rtk"):
-            winget_install(self.package, log)
+            if LINUX:
+                run_shell_script(self.script, log)
+            else:
+                winget_install(self.package, log)
             refresh_path()
         self.set_enabled(True, log)
 
     def uninstall(self, log):
         if find("rtk"):
             self.set_enabled(False, log)
+        if LINUX:
+            (LOCAL_BIN / "rtk").unlink(missing_ok=True)
+            return
         winget_uninstall(self.package, log)
 
     def set_enabled(self, enabled, log):
         run(["rtk", "init", "-g", "--auto-patch" if enabled else "--uninstall"], log)
 
     def update(self, log):
+        if LINUX:
+            run_shell_script(self.script, log)
+            return
         ensure("winget", log)
         run(["winget", "upgrade", "-e", "--id", self.package, "--silent",
              "--disable-interactivity", "--accept-package-agreements",
@@ -196,21 +209,21 @@ class ContextCompress(Tool):
 
     def install(self, log):
         ensure("node", log)
-        run(["npm", "install", "-g", "context-compress"], log)
+        run(["npm", "install", *NPM_GLOBAL, "context-compress"], log)
         refresh_path()
         self.set_enabled(True, log)
 
     def uninstall(self, log):
         if find("context-compress"):
             self.set_enabled(False, log)
-        run(["npm", "uninstall", "-g", "context-compress"], log)
+        run(["npm", "uninstall", *NPM_GLOBAL, "context-compress"], log)
 
     def set_enabled(self, enabled, log):
         run(["context-compress", "setup", "--auto"] if enabled
             else ["context-compress", "uninstall"], log)
 
     def update(self, log):
-        run(["npm", "install", "-g", "context-compress@latest"], log)
+        run(["npm", "install", *NPM_GLOBAL, "context-compress@latest"], log)
 
 
 class ClaudeMdRules(Tool):

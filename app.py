@@ -6,12 +6,13 @@ import queue
 import sys
 import threading
 import time
+import tkinter as tk
 import webbrowser
 from datetime import datetime, timezone
 from pathlib import Path
 
 import customtkinter as ctk
-from PIL import Image
+from PIL import Image, ImageTk
 
 import accounts
 from applog import log
@@ -22,6 +23,7 @@ import updater
 import usage
 import windows
 from login_dialog import LoginDialog
+from paths import LINUX
 from plugins_page import PluginsPage
 from settings_page import SettingsPage
 from system import find
@@ -39,12 +41,12 @@ DESKTOP_AUTO_PAUSE = 15 * 60    # tras cambiar sola la app de escritorio, no rep
 SWITCH_RETRY_MS = 500           # cambiar de cuenta mientras se lee el consumo: se reintenta…
 SWITCH_RETRIES = 120            # …durante un minuto como mucho
 STATUS_HOLD = 180               # segundos que se queda a la vista un error al iniciar sesión
-WIDTH = 360
+WIDTH = 410 if LINUX else 360  # las letras de Linux son más anchas
 
 
 class App(ctk.CTk):
     def __init__(self, start_hidden=False, listener=None):
-        super().__init__(fg_color=BG)
+        super().__init__(fg_color=BG, className="ClaudeUsage")
         self.queue = queue.Queue()
         self.poll_queue()
         self.listener = listener
@@ -65,7 +67,12 @@ class App(ctk.CTk):
 
         self.title("Claude Usage")
         self.icon_path = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "claude_usage.ico"
-        if self.icon_path.exists():
+        if LINUX:
+            self.window_icon = ImageTk.PhotoImage(Image.open(self.icon_path), master=self)
+            self.iconphoto(True, self.window_icon)
+            for button, step in (("<Button-4>", -1), ("<Button-5>", 1)):  # la rueda del ratón
+                self.bind_all(button, lambda event, step=step: scroll_under(event, step))
+        elif self.icon_path.exists():
             self.iconbitmap(str(self.icon_path))
             # CustomTkinter pone el suyo al poco de abrir
             self.after(250, lambda: self.iconbitmap(str(self.icon_path)))
@@ -585,7 +592,7 @@ class App(ctk.CTk):
             self.downloading = False
             if error:
                 self.update_button.configure(text="Reintentar")
-                self.update_text.configure(text=f"No se pudo descargar: {error}")
+                self.update_text.configure(text=f"No se pudo actualizar: {error}")
                 return
             self.apply_update(new)
 
@@ -597,12 +604,22 @@ class App(ctk.CTk):
         except OSError as exc:
             self.release = dict(self.release, assets=[])  # a partir de aquí el botón abre la web
             self.update_button.configure(text="Descargar")
-            self.update_text.configure(text=f"No se pudo reemplazar el .exe: {exc}")
+            self.update_text.configure(text=f"No se pudo instalar: {exc}")
             return
         if self.listener:  # liberamos el puerto para que la versión nueva no crea que ya hay otra
             self.listener.close()
         updater.restart(exe)
         self.quit_app()
+
+
+def scroll_under(event, step):
+    """Mueve lo que se pueda desplazar bajo el ratón (Tk en Linux no lo hace solo)."""
+    widget = event.widget
+    while widget is not None and not isinstance(widget, str):
+        if isinstance(widget, tk.Canvas) and widget.yview() != (0.0, 1.0):
+            widget.yview_scroll(step * 3, "units")
+            return
+        widget = widget.master
 
 
 def refresh_relay_entry():

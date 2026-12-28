@@ -6,12 +6,13 @@ import threading
 from PIL import Image, ImageDraw, ImageFont
 
 import usage
+from paths import LINUX
 from theme import TRACK, color_for
 from windows import pin_tray_icon
 
 try:
     import pystray
-except ImportError:  # sin icono en la bandeja, la ventana sigue funcionando
+except Exception:  # falta algo del sistema: sin icono en la bandeja, la ventana sigue funcionando
     pystray = None
 
 
@@ -24,7 +25,7 @@ def tray_image(used):
                         fill=TRACK[1] if used is None else color_for(used)[1])
     label = "–" if used is None else f"{used:.0f}"
     try:
-        font = ImageFont.truetype("segoeuib.ttf", 40 if len(label) < 3 else 30)
+        font = ImageFont.truetype("DejaVuSans-Bold.ttf" if LINUX else "segoeuib.ttf", 40 if len(label) < 3 else 30)
     except OSError:
         font = ImageFont.load_default()
     d.text((size / 2, size / 2), label, fill="#111111", font=font, anchor="mm")

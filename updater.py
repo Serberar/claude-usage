@@ -1,20 +1,27 @@
 """Actualizarse sola desde las Releases de GitHub: el .exe nuevo se descarga, se comprueba
-su huella SHA-256 (la publica GitHub) y sustituye al que está en marcha."""
+su huella SHA-256 (la publica GitHub) y sustituye al que está en marcha. En Linux, lo mismo
+con el paquete .deb, que instala apt."""
 
 import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 
-from system import NO_WINDOW
+from paths import LINUX
+from system import NO_WINDOW, StepError, run
 from version import VERSION
 
 REPO = "Serberar/claude-usage"
 RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
+DEB_DIR = Path("/usr/share/claude-usage")  # donde deja la app el paquete .deb
+DEB_LAUNCHER = Path("/usr/bin/claude-usage")
+DEB_NAME = re.compile(r"claude-usage_[0-9.]+_all\.deb")
 INSTALLER_ID = "7F4AB592-8EFE-486C-AC71-466940D30782"  # AppId de installer.iss
 
 
@@ -44,17 +51,52 @@ def exe_asset(release):
     return None
 
 
+def from_deb():
+    return LINUX and Path(__file__).resolve().parent == DEB_DIR
+
+
+def deb_asset(release):
+    for asset in release.get("assets", []):
+        if DEB_NAME.fullmatch(asset.get("name", "")) and asset.get("digest"):
+            return asset
+    return None
+
+
 def can_self_update(release):
-    """Solo el .exe compilado se puede reemplazar a sí mismo."""
+    """Solo el .exe compilado se puede reemplazar a sí mismo, y solo el .deb se instala con apt."""
+    if LINUX:
+        return from_deb() and deb_asset(release) is not None
     return getattr(sys, "frozen", False) and exe_asset(release) is not None
 
 
 def download_update(release):
     """Descarga el .exe nuevo junto al actual (ClaudeUsage.new.exe) y comprueba que es el
     publicado: un archivo cortado o cambiado por el camino no se instala."""
+    if LINUX:
+        return install_deb(deb_asset(release))
     current = Path(sys.executable)
     new = current.with_name(current.stem + ".new.exe")
-    asset = exe_asset(release)
+    download(exe_asset(release), new)
+    return new
+
+
+def install_deb(asset):
+    """Descarga el .deb y lo instala; pkexec pide la contraseña en una ventana. Devuelve lo que
+    hay que abrir después."""
+    folder = Path(tempfile.mkdtemp(prefix="claude-usage-"))  # solo la puede tocar este usuario
+    try:
+        deb = folder / "claude-usage.deb"
+        download(asset, deb)
+        try:
+            run(["pkexec", "apt-get", "install", "-y", "-o", "DPkg::Lock::Timeout=60", str(deb)])
+        except StepError as exc:
+            raise RuntimeError(f"no se instaló ({exc})") from None
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return DEB_LAUNCHER
+
+
+def download(asset, new):
     expected = asset["digest"].lower().removeprefix("sha256:")
     digest = hashlib.sha256()
     try:
@@ -67,11 +109,12 @@ def download_update(release):
     except BaseException:
         new.unlink(missing_ok=True)
         raise
-    return new
 
 
 def install_update(new):
     """Pone el .exe nuevo en el sitio del actual; el viejo queda como .old.exe."""
+    if new == DEB_LAUNCHER:  # apt ya lo ha puesto en su sitio
+        return new
     current = Path(sys.executable)
     old = current.with_name(current.stem + ".old.exe")
     old.unlink(missing_ok=True)
@@ -92,6 +135,8 @@ def restart(exe):
 
 def sync_installed_version():
     """Si se instaló con el instalador, que Windows muestre la versión tras actualizarse sola."""
+    if LINUX:  # la versión instalada la lleva dpkg
+        return
     try:
         import winreg
         key = rf"Software\Microsoft\Windows\CurrentVersion\Uninstall\{{{INSTALLER_ID}}}_is1"

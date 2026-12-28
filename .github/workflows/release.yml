@@ -1,5 +1,5 @@
 # Al subir una etiqueta vX.Y.Z: pruebas, compilar el .exe y el instalador en GitHub (no en el
-# ordenador de nadie) y dejar una release en BORRADOR con los dos archivos. Nada llega a las
+# ordenador de nadie) y dejar una release en BORRADOR con los dos archivos y el paquete .deb de Linux. Nada llega a las
 # copias instaladas hasta que se publica el borrador a mano.
 #
 # Firma con SignPath (gratis para código abierto) si están configurados:
@@ -18,7 +18,26 @@ permissions:
   actions: read    # SignPath lee el artefacto subido
 
 jobs:
+  paquete-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Pruebas
+        run: python tests.py
+      - name: Compilar el .deb
+        run: ./build-deb.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paquete-linux
+          path: dist/*.deb
+          if-no-files-found: error
+
   publicar:
+    needs: paquete-linux
     runs-on: windows-latest
     env:
       SIGN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
@@ -101,9 +120,15 @@ jobs:
         shell: powershell
         run: Copy-Item firmado\setup\ClaudeUsage-Setup.exe dist\ClaudeUsage-Setup.exe -Force
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: paquete-linux
+          path: dist
+
       - name: Crear la release en borrador
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "${{ github.ref_name }}" dist/ClaudeUsage.exe dist/ClaudeUsage-Setup.exe
+          gh release create "${{ github.ref_name }}" dist/ClaudeUsage.exe dist/ClaudeUsage-Setup.exe dist/*.deb
           --draft --title "Claude Usage ${{ github.ref_name }}" --generate-notes
