@@ -15,8 +15,7 @@ def dpi_del_escritorio():
     return min(max(float(dpi[1]), 96.0), 480.0) if dpi else 96.0
 
 
-def ajustar(raiz):
+def ajustar(raiz, dpi):
     """Hace que Tk mida las letras como el escritorio y devuelve por cuánto multiplicar los píxeles."""
-    dpi = dpi_del_escritorio()
     raiz.tk.call("tk", "scaling", dpi / 72)
     return dpi / 96

@@ -258,8 +258,18 @@ class Page(ctk.CTkFrame):
                                            scrollbar_button_color=TRACK,
                                            scrollbar_button_hover_color=BORDER)
         self.body.pack(fill="both", expand=True)
+        self.body._parent_canvas.configure(yscrollcommand=self.scrolled)
         # lo que se coloca en la ventana es el marco que envuelve la zona con scroll
         self.anchor = self.body._parent_frame
+
+    def scrolled(self, first, last):
+        """La barra de desplazamiento solo se ve si hay algo que desplazar."""
+        bar = self.body._scrollbar
+        bar.set(first, last)
+        if float(first) <= 0 and float(last) >= 1:
+            bar.grid_remove()
+        else:
+            bar.grid()
 
     def pin_bottom(self, widget, **pack):
         """Coloca widget abajo del todo, fuera de la zona que se desplaza."""

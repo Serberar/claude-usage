@@ -2,6 +2,7 @@
 fondo, el icono de la bandeja y las actualizaciones de la app."""
 
 import json
+import os
 import queue
 import sys
 import threading
@@ -41,6 +42,7 @@ UPDATE_CHECK_MS = 6 * 3600_000  # cada cuánto se mira si hay versión nueva
 DESKTOP_AUTO_PAUSE = 15 * 60    # tras cambiar sola la app de escritorio, no repetir en tanto
 SWITCH_RETRY_MS = 500           # cambiar de cuenta mientras se lee el consumo: se reintenta…
 SWITCH_RETRIES = 120            # …durante un minuto como mucho
+SCALE_CHECK_MS = 5000           # al iniciar sesión, cuándo se vuelve a mirar la escala
 STATUS_HOLD = 180               # segundos que se queda a la vista un error al iniciar sesión
 WIDTH = 410 if LINUX else 360  # las letras de Linux son más anchas
 
@@ -49,7 +51,8 @@ class App(ctk.CTk):
     def __init__(self, start_hidden=False, listener=None):
         super().__init__(fg_color=BG, className="ClaudeUsage")
         if LINUX:  # CustomTkinter solo mira la escala de la pantalla en Windows y macOS
-            factor = escala.ajustar(self)
+            self.dpi = escala.dpi_del_escritorio()
+            factor = escala.ajustar(self, self.dpi)
             ctk.set_window_scaling(factor)
             ctk.set_widget_scaling(factor)
         self.queue = queue.Queue()
@@ -108,6 +111,8 @@ class App(ctk.CTk):
         self.after(5000, updater.remove_update_leftovers)
         self.after(3000, self.check_for_update)
         self.after(2000, refresh_relay_entry)
+        if LINUX and start_hidden:
+            self.after(SCALE_CHECK_MS, self.check_scale)
 
     # ── construir ──
 
@@ -167,7 +172,30 @@ class App(ctk.CTk):
         self.tab_pages[name].pack(fill="both", expand=True)
         self.tabs.set(name)
 
+    def working(self):
+        return bool(self.busy or self.account_task or self.task_running)
+
+    def check_scale(self):
+        """Con el inicio de sesión la app arranca antes de que GNOME publique la escala."""
+        if self.working():
+            self.after(1000, self.check_scale)
+        elif self.state() == "withdrawn":
+            self.restart_if_rescaled("--tray")
+
+    def restart_if_rescaled(self, *args):
+        """Se relanza si el escritorio ha cambiado de escala: Tk guarda las letras ya dibujadas y,
+        cambiándola en marcha, los textos y las esquinas salen mal."""
+        dpi = escala.dpi_del_escritorio()
+        if dpi == self.dpi or self.working():
+            return
+        log.info("escala: de %s a %s ppp, se reinicia", self.dpi, dpi)
+        if self.tray:
+            self.tray.stop()
+        os.execv(sys.executable, [sys.executable, sys.argv[0], *args])
+
     def show_window(self):
+        if LINUX and self.state() == "withdrawn":
+            self.restart_if_rescaled()
         self.deiconify()
         self.lift()
         # Windows no deja que un proceso en segundo plano se ponga delante sin más

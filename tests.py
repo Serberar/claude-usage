@@ -949,9 +949,25 @@ def test_linux_scale():
     with mock.patch.object(escala.subprocess, "run", side_effect=FileNotFoundError):
         assert escala.dpi_del_escritorio() == 96
     root = mock.Mock()
-    with mock.patch.object(escala, "dpi_del_escritorio", return_value=192.0):
-        assert escala.ajustar(root) == 2
+    assert escala.ajustar(root, 192.0) == 2
     root.tk.call.assert_called_once_with("tk", "scaling", 192 / 72)
+
+
+def test_linux_rescale_restarts():
+    """Si la escala se publica después de arrancar, la app se relanza; si no cambia o está a medias, no."""
+    import app
+    window = mock.Mock(dpi=96.0)
+    with mock.patch.object(app.os, "execv") as execv, \
+            mock.patch.object(app.escala, "dpi_del_escritorio", return_value=192.0):
+        window.working.return_value = True
+        app.App.restart_if_rescaled(window, "--tray")
+        window.working.return_value = False
+        window.dpi = 192.0
+        app.App.restart_if_rescaled(window, "--tray")
+        execv.assert_not_called()
+        window.dpi = 96.0
+        app.App.restart_if_rescaled(window, "--tray")
+    assert execv.call_args[0][1][-1] == "--tray"
 
 
 def test_linux_tray():
